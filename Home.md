@@ -19,6 +19,22 @@ In this lab, you apply Kubernetes security controls to your deployed application
 - Week 6 complete: GitHub Actions CI pipeline passing, branch protection configured
 - k3d cluster running with application deployed
 
+### Pulling This Week's Starter Content Into Your Team Repo
+
+This repo (`inet4031-week07`) is instructor-provided starter/reference content for Week 7, not something you clone standalone. Pull only what you need into your team's single repo. The System Admin leads this step.
+
+```bash
+git clone https://github.com/INET4031-Labs/inet4031-week07.git temp-week07
+rm -rf temp-week07/.git
+cp -r temp-week07/docs/. docs/
+cp temp-week07/scripts/check-week7.sh scripts/
+rm -rf temp-week07
+```
+
+> **Why remove `temp-week07/.git` before copying anything in?** If you skip that step, you'd end up with a second, independent Git repository nested inside your team's repository. Git would track your team repo but ignore everything inside `temp-week07`, so none of the starter files would actually show up when you check `git status`.
+
+The new `manifests/*.yaml` files below and the SecurityContext/ServiceAccount additions to your existing `manifests/flask-deployment.yaml` and `.github/workflows/ci.yml` are **not** provided as files to pull -- you create the new manifests and edit your existing Week 3/Week 6 files in place yourself, following the steps below. `docs/` merges into your repo's root-level `docs/`.
+
 ### Sprint Review: Sprint 3
 
 **Step 1.** Open the sprint board. Move all Sprint 3 items to Done.
@@ -100,7 +116,7 @@ kubectl apply -f manifests/flask-rolebinding.yaml
 kubectl apply -f manifests/flask-deployment.yaml
 ```
 
-**Discussion (add to Google Doc):** RBAC separates authentication (who are you?) from authorization (what can you do?). Your Flask pod now has a custom ServiceAccount. Does having a custom ServiceAccount mean the pod can do more or less in the cluster than before? What specifically changed?
+**Discussion (add to Google Doc):** RBAC separates authentication (who are you?) from authorization (what can you do?). Your Flask pod now has a custom ServiceAccount. Does having a custom ServiceAccount mean the pod can do more or less in the cluster than before? What specifically changed? You created a ServiceAccount with no Kubernetes API permissions and disabled automatic token mounting - what attack surface does this reduce compared to the default ServiceAccount behavior?
 
 ---
 
@@ -199,7 +215,9 @@ curl http://localhost:8080/incidents
 
 Expected: valid JSON response.
 
-**Discussion (add to Google Doc):** If a real attacker compromised your Nginx container, what traffic paths would they have available after your NetworkPolicies are applied? What paths remain that you might want to restrict further?
+**Take a screenshot of the application responding successfully after the allow policies applied. Add it to your team's Google Doc.**
+
+**Discussion (add to Google Doc):** If a real attacker compromised your Nginx container, what traffic paths would they have available after your NetworkPolicies are applied? What paths remain that you might want to restrict further? After applying the allow policies, list each communication path that is now permitted (source, destination, port). Kubernetes NetworkPolicy is enforced by the CNI plugin - if the CNI plugin is not NetworkPolicy-aware, the NetworkPolicy objects exist in etcd but have no enforcement effect. How would you verify that your k3d cluster is actually enforcing NetworkPolicies?
 
 ---
 
@@ -240,6 +258,8 @@ A common failure: the Flask app writes to a path that is now read-only. If this 
 
 > **Enterprise Pattern:** Settings like `allowPrivilegeEscalation: false` and `readOnlyRootFilesystem: true` are required by common production security baselines (CIS Kubernetes Benchmark, NSA hardening guide). Dropping all Linux capabilities removes ambient privileges that many container exploits depend on.
 
+**Discussion (add to Google Doc):** `readOnlyRootFilesystem: true` prevents the Flask container from writing to most of its filesystem. Why is this a security improvement? What operational problem does it introduce, and how did you resolve it?
+
 ---
 
 ### Part 4: Image Vulnerability Scanning in CI
@@ -262,6 +282,8 @@ A common failure: the Flask app writes to a path that is now read-only. If this 
           severity: 'CRITICAL'
 ```
 
+**Discussion (add to Google Doc):** The Trivy scan runs after the image is built and pushed. In a stricter security model, where else in the pipeline might you add scanning? What is the tradeoff of scanning earlier versus later?
+
 **Step 16.** Commit all changes.
 
 ```bash
@@ -269,6 +291,8 @@ git add .github/workflows/ci.yml manifests/
 git commit -m "feat: add RBAC, NetworkPolicy, SecurityContext, and Trivy scan to CI"
 git push origin main
 ```
+
+Navigate to the Actions tab and wait for the workflow to run against your push. **Take a screenshot of the Trivy scan result in GitHub Actions. Add it to your team's Google Doc.**
 
 ---
 
@@ -312,6 +336,8 @@ Expected output: `false`
 ./scripts/check-week7.sh
 ```
 
+**Take a screenshot of `./scripts/check-week7.sh` passing. Add it to your team's Google Doc.**
+
 ---
 
 ### Deliverables
@@ -321,23 +347,6 @@ Expected output: `false`
 - `manifests/flask-deployment.yaml` updated with SecurityContext
 - `.github/workflows/ci.yml` updated with Trivy scan job
 - `./scripts/check-week7.sh` runs clean
-
-**Screenshot requirements:**
-
-- **Screenshot 1:** Connection timeout from test pod after default-deny policy applied
-- **Screenshot 2:** Application responding successfully after allow policies applied
-- **Screenshot 3:** Trivy scan result in GitHub Actions
-- **Screenshot 4:** `./scripts/check-week7.sh` passing
-
----
-
-### Reflection Questions (Answer in Google Doc)
-
-1. You created a ServiceAccount with no Kubernetes API permissions and disabled automatic token mounting. What attack surface does this reduce compared to the default ServiceAccount behavior?
-2. After applying the allow policies, list each communication path that is now permitted (source, destination, port). Which paths remain unrestricted?
-3. `readOnlyRootFilesystem: true` prevents the Flask container from writing to most of its filesystem. Why is this a security improvement? What operational problem does it introduce, and how did you resolve it?
-4. The Trivy scan runs after the image is built and pushed. In a stricter security model, where else in the pipeline might you add scanning? What is the tradeoff of scanning earlier versus later?
-5. (Extend) Kubernetes NetworkPolicy is enforced by the CNI plugin. If the CNI plugin is not NetworkPolicy-aware, the NetworkPolicy objects exist in etcd but have no enforcement effect. How would you verify that your k3d cluster is actually enforcing NetworkPolicies?
 
 ---
 
