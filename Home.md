@@ -35,13 +35,18 @@ rm -rf temp-week07
 
 The new `manifests/*.yaml` files below (ServiceAccount, Role, RoleBinding, and the three NetworkPolicies) and the ServiceAccount/SecurityContext additions to your existing `infrastructure/flask.tf` and `.github/workflows/ci.yml` are **not** provided as files to pull -- you create the new manifests and edit your existing Week 4 (`infrastructure/flask.tf`) and Week 6 (`.github/workflows/ci.yml`) files in place yourself, following the steps below. `docs/` merges into your repo's root-level `docs/`.
 
-> **Why `infrastructure/flask.tf`, not `manifests/flask-deployment.yaml`?** Since Week 4, the Flask `Deployment` has been owned by OpenTofu through `infrastructure/flask.tf` -- that file is the source of truth, and OpenTofu's local state tracks what the live cluster should look like. `manifests/flask-deployment.yaml` (from Week 3) still exists in your repo, but it is no longer applied and no longer reflects reality. If you added `serviceAccountName` or `securityContext` to that file and ran `kubectl apply -f manifests/flask-deployment.yaml`, the change would appear to work immediately -- and then vanish the next time anyone runs `tofu apply` (including as part of an Ansible rebuild), because OpenTofu would revert the Deployment back to whatever `infrastructure/flask.tf` says. Edit `infrastructure/flask.tf` instead, and use `tofu plan`/`tofu apply` to apply the change, so OpenTofu's state and the live cluster stay in agreement.
+> **Why `infrastructure/flask.tf`, not `manifests/flask-deployment.yaml`?** Since Week 4, the Flask `Deployment` has been owned by OpenTofu through `infrastructure/flask.tf`. That file is the source of truth, and OpenTofu's local state tracks what the live cluster should look like. `manifests/flask-deployment.yaml` (from Week 3) still exists in your repo, but it is no longer applied and no longer reflects reality. If you added `serviceAccountName` or `securityContext` to that file and ran `kubectl apply -f manifests/flask-deployment.yaml`, the change would appear to work immediately and then vanish the next time anyone runs `tofu apply` (including as part of an Ansible rebuild), because OpenTofu would revert the Deployment back to whatever `infrastructure/flask.tf` says. Edit `infrastructure/flask.tf` instead, and use `tofu plan`/`tofu apply` to apply the change, so OpenTofu's state and the live cluster stay in agreement.
 
 ### Sprint Review: Sprint 3
 
 **Step 1.** Open the sprint board. Move all Sprint 3 items to Done.
 
-**Step 2.** Retrospective in Google Doc under "Sprint 3 Close": What was the most technically challenging part? Which role was most stressful? What one concrete change will the team make in Sprint 4?
+**Step 2.** Each team member answers these three questions. The Scrum Master facilitates. Record answers in your Google Doc under "Sprint 3 Close."
+
+- What did you contribute to Sprint 3?
+- What is the most important thing the team shipped?
+- What would you do differently if Sprint 3 started again?
+
 
 **Step 3.** Environment checkpoint.
 
@@ -115,7 +120,7 @@ roleRef:
 
         container {
           name  = "flask"
-          image = "ghcr.io/<your-org>/flask-app:latest"
+          image = "week-2-flask:latest"
           # ... existing container config from Week 4 ...
         }
       }
@@ -178,7 +183,7 @@ kubectl run test-pod --image=curlimages/curl:latest --restart=Never --rm -it -- 
 
 Expected result: the connection times out. **Take a screenshot of the timeout.**
 
-**Step 9.** Create `manifests/allow-nginx-to-flask.yaml`:
+**Step 9.** Create `manifests/allow-nginx-to-flask.yaml`. Without this, `default-deny-ingress` blocks all external traffic into nginx too, and Step 11's verification will fail even with the other two policies correctly applied:
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -202,8 +207,8 @@ spec:
           port: 5000
 ```
 
-Create `manifests/allow-flask-to-postgres.yaml`:
 
+Create `manifests/allow-flask-to-postgres.yaml`:
 ```yaml
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -213,7 +218,7 @@ metadata:
 spec:
   podSelector:
     matchLabels:
-      app: postgres
+      app: db
   policyTypes:
     - Ingress
   ingress:
@@ -226,17 +231,38 @@ spec:
           port: 5432
 ```
 
+Create `manifests/allow-ingress-to-nginx.yaml`:
+
+```yaml
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-ingress-to-nginx
+  namespace: default
+spec:
+  podSelector:
+    matchLabels:
+      app: nginx
+  policyTypes:
+    - Ingress
+  ingress:
+    - ports:
+        - protocol: TCP
+          port: 80
+```
+
 **Step 10.** Apply the allow policies.
 
 ```bash
 kubectl apply -f manifests/allow-nginx-to-flask.yaml
 kubectl apply -f manifests/allow-flask-to-postgres.yaml
+kubectl apply -f manifests/allow-ingress-to-nginx.yaml
 ```
 
 **Step 11.** Verify the application still works end to end.
 
 ```bash
-curl http://localhost:8080/incidents
+curl http://localhost:8081/incidents
 ```
 
 Expected: valid JSON response.
@@ -254,7 +280,8 @@ Expected: valid JSON response.
 ```hcl
         container {
           name  = "flask"
-          image = "ghcr.io/<your-org>/flask-app:latest"
+          image = "week-2-flask:latest"
+          image_pull_policy = "IfNotPresent"
 
           # ... existing env_from, port, resources blocks from Week 4 ...
 
@@ -311,12 +338,26 @@ A common failure: the Flask app writes to a path that is now read-only. If this 
     runs-on: ubuntu-latest
     needs: build-and-push
     if: github.event_name != 'pull_request'
+    permissions:
+      contents: read
+      packages: read
 
     steps:
+      - name: Compute lowercase image reference
+        id: image
+        run: echo "ref=ghcr.io/$(echo '${{ github.repository }}' | tr '[:upper:]' '[:lower:]')/flask-app:latest" >> "$GITHUB_OUTPUT"
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
       - name: Run Trivy vulnerability scan
         uses: aquasecurity/trivy-action@master
         with:
-          image-ref: 'ghcr.io/${{ github.repository }}/flask-app:latest'
+          image-ref: ${{ steps.image.outputs.ref }}
           format: 'table'
           exit-code: '1'
           severity: 'CRITICAL'
@@ -332,11 +373,13 @@ git commit -m "feat: add RBAC, NetworkPolicy, SecurityContext, and Trivy scan to
 git push origin main
 ```
 
-Navigate to the Actions tab and wait for the workflow to run against your push. **Take a screenshot of the Trivy scan result in GitHub Actions. Add it to your team's Google Doc.**
+Navigate to the Actions tab and wait for the workflow to run against your push. **Take a screenshot of the Trivy scan result in GitHub Actions. It is expected to fail. Read over its logs to ensure that a result is printed out. Do not worry if you have a red "X" in your Actions workflow. Add the Trivy log to your team's Google Doc.**
 
 ---
 
 ### Validation Checks
+
+**QAs:** While you're running through the validation checks, ensure that you are checking them off in the `qa-report-4.md` file in the docs/ directory of your repository and taking screenshots when necessary to put in your team's Google Docs.
 
 #### Validation Check: Flask Uses Custom ServiceAccount
 
@@ -352,12 +395,12 @@ Expected output: `flask-app`
 kubectl get networkpolicy
 ```
 
-Expected: rows for `default-deny-ingress`, `allow-nginx-to-flask`, `allow-flask-to-postgres`.
+Expected: rows for `default-deny-ingress`, `allow-nginx-to-flask`, `allow-flask-to-postgres`, and `allow-ingress-to-nginx`.
 
 #### Validation Check: Application Works After NetworkPolicy
 
 ```bash
-curl -s http://localhost:8080/incidents
+curl -s http://localhost:8081/incidents
 ```
 
 Expected: valid JSON.
@@ -383,6 +426,7 @@ Expected output: `No changes. Your infrastructure matches the configuration.` If
 #### Validation Check: Check Script Passes
 
 ```bash
+chmod +x ./scripts/check-week7.sh
 ./scripts/check-week7.sh
 ```
 
@@ -393,7 +437,7 @@ Expected output: `No changes. Your infrastructure matches the configuration.` If
 ### Deliverables
 
 - `manifests/flask-serviceaccount.yaml`, `flask-role.yaml`, `flask-rolebinding.yaml` committed
-- `manifests/default-deny.yaml`, `allow-nginx-to-flask.yaml`, `allow-flask-to-postgres.yaml` committed
+- `manifests/default-deny.yaml`, `allow-nginx-to-flask.yaml`, `allow-flask-to-postgres.yaml`, and `allow-ingress-to-nginx.yaml` committed
 - `infrastructure/flask.tf` updated with `service_account_name` and `security_context` on the `kubernetes_deployment.flask` resource
 - `.github/workflows/ci.yml` updated with Trivy scan job
 - `tofu plan` shows no drift (`No changes`)
@@ -403,7 +447,7 @@ Expected output: `No changes. Your infrastructure matches the configuration.` If
 
 ### Sprint Backlog: Preparing for Week 8
 
-Week 8 is asynchronous. Before leaving, the Scrum Master ensures the following tickets are open:
+Before leaving, the Scrum Master ensures the following tickets are open:
 
 - Provision MinIO container as backup target
 - Configure restic to back up PostgreSQL data volume to MinIO
@@ -411,8 +455,6 @@ Week 8 is asynchronous. Before leaving, the Scrum Master ensures the following t
 - Simulate data loss and execute recovery drill
 - Write Week 8 runbook
 - Update Google Doc with Week 8 reflections and storage check
-
----
 
 ---
 
