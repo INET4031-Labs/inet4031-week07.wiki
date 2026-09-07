@@ -1,6 +1,6 @@
 ﻿## Week 7: Security Hardening and Shift Left
 
-**Sprint 4 Kickoff | Synchronous**
+**Sprint 4 Kickoff**
 
 ### Overview
 
