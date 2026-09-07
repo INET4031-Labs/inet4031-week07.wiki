@@ -41,7 +41,7 @@ The new `manifests/*.yaml` files below (ServiceAccount, Role, RoleBinding, and t
 
 **Step 1.** Open the sprint board. Move all Sprint 3 items to Done.
 
-**Step 2.** Each team member answers these three questions. The Scrum Master facilitates. Record answers in your Google Doc under "Sprint 3 Close."
+**Step 2.** As a team, fill out the What Went Well, What Could Be Better, and What We'll Do Differently Next Sprint sections of `docs/sprint-3-retrospective.md`. The Scrum Master facilitates and records the Team Contributions table. Copy your answers into the Google Doc under "Sprint 3 Close."
 
 - What did you contribute to Sprint 3?
 - What is the most important thing the team shipped?
