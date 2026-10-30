@@ -262,7 +262,7 @@ kubectl apply -f manifests/allow-ingress-to-nginx.yaml
 **Step 11.** Verify the application still works end to end.
 
 ```bash
-curl http://localhost:8081/incidents
+curl http://localhost:<your application port>/incidents
 ```
 
 Expected: valid JSON response.
