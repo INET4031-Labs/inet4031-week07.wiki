@@ -1,10 +1,12 @@
-﻿## Week 7: Security Hardening and Shift Left
+## Week 7: Security Hardening and Shift Left
 
 **Sprint 4 Kickoff**
 
 ### Overview
 
 In this lab, you apply Kubernetes security controls to your deployed application: RBAC (Role-Based Access Control), NetworkPolicy to restrict pod-to-pod traffic, and SecurityContext to prevent privilege escalation inside containers. You will also add an automated image vulnerability scan to the CI pipeline, making security a gate on every build. After completing this lab, you will have a hardened application deployment with RBAC, NetworkPolicy, SecurityContext, and automated vulnerability scanning all committed to your repository.
+
+> **How this lab works:** As in Week 4, you write the OpenTofu changes in `infrastructure/flask.tf`, but you do **not** run `tofu plan` or `tofu apply`. Steps marked **[PREDICT ONLY]** show the command your team will run during the live rebuild. Instead of running it, write down in your team's Google Doc what you expect it to do, with one sentence of reasoning. To see the security controls actually working this week, you apply the same changes to your live cluster with `kubectl`.
 
 ### Learning Objectives
 
@@ -18,6 +20,8 @@ In this lab, you apply Kubernetes security controls to your deployed application
 
 - Week 6 complete: GitHub Actions CI pipeline passing, branch protection configured
 - k3d cluster running with application deployed
+- Week 4 complete: `infrastructure/flask.tf` written (not applied)
+- Your team's Kubernetes port from Week 3 (your Week 2 port plus 10, for example `8093` for Team 3)
 
 ### Pulling This Week's Starter Content Into Your Team Repo
 
@@ -35,7 +39,7 @@ rm -rf temp-week07
 
 The new `manifests/*.yaml` files below (ServiceAccount, Role, RoleBinding, and the three NetworkPolicies) and the ServiceAccount/SecurityContext additions to your existing `infrastructure/flask.tf` and `.github/workflows/ci.yml` are **not** provided as files to pull -- you create the new manifests and edit your existing Week 4 (`infrastructure/flask.tf`) and Week 6 (`.github/workflows/ci.yml`) files in place yourself, following the steps below. `docs/` merges into your repo's root-level `docs/`.
 
-> **Why `infrastructure/flask.tf`, not `manifests/flask-deployment.yaml`?** Since Week 4, the Flask `Deployment` has been owned by OpenTofu through `infrastructure/flask.tf`. That file is the source of truth, and OpenTofu's local state tracks what the live cluster should look like. `manifests/flask-deployment.yaml` (from Week 3) still exists in your repo, but it is no longer applied and no longer reflects reality. If you added `serviceAccountName` or `securityContext` to that file and ran `kubectl apply -f manifests/flask-deployment.yaml`, the change would appear to work immediately and then vanish the next time anyone runs `tofu apply` (including as part of an Ansible rebuild), because OpenTofu would revert the Deployment back to whatever `infrastructure/flask.tf` says. Edit `infrastructure/flask.tf` instead, and use `tofu plan`/`tofu apply` to apply the change, so OpenTofu's state and the live cluster stay in agreement.
+> **Why both `infrastructure/flask.tf` and `kubectl`?** Since Week 4, `infrastructure/flask.tf` is the source of truth for the Flask Deployment: it is what your team will apply when you rebuild the stack on an empty VM, so every change to Flask goes into that file. But OpenTofu has not been applied yet, so your live cluster is still running the Flask Deployment from Week 3. To change that live Deployment this week, you use `kubectl set` and `kubectl patch`, which change it directly. Making the same change in both places keeps the live cluster and the rebuild in agreement.
 
 ### Sprint Review: Sprint 3
 
@@ -126,9 +130,9 @@ roleRef:
       }
 ```
 
-Do **not** edit `manifests/flask-deployment.yaml` -- OpenTofu owns this Deployment as of Week 4, and edits to that file are never applied.
+Do **not** recreate `manifests/flask-deployment.yaml` -- you removed it in Week 4, and `infrastructure/flask.tf` is now the file that defines this Deployment.
 
-**Step 5.** Apply the new RBAC manifests, then apply the ServiceAccount change to the Deployment through OpenTofu.
+**Step 5.** Apply the new RBAC manifests, then apply the ServiceAccount change to your live Deployment with `kubectl`.
 
 ```bash
 kubectl apply -f manifests/flask-serviceaccount.yaml
@@ -136,7 +140,14 @@ kubectl apply -f manifests/flask-role.yaml
 kubectl apply -f manifests/flask-rolebinding.yaml
 ```
 
-The ServiceAccount, Role, and RoleBinding are not managed by OpenTofu, so `kubectl apply` is correct for those three. The Deployment change goes through OpenTofu instead:
+The ServiceAccount, Role, and RoleBinding are not managed by OpenTofu, so `kubectl apply` is correct for those three. Point the live Flask Deployment at the new ServiceAccount and wait for the pods to restart:
+
+```bash
+kubectl set serviceaccount deployment flask flask-app
+kubectl rollout status deployment/flask
+```
+
+**[PREDICT ONLY]** During the live rebuild, your team will apply the `flask.tf` change with:
 
 ```bash
 cd infrastructure
@@ -145,7 +156,7 @@ tofu apply
 cd ..
 ```
 
-`tofu plan` should show exactly one change: the Flask Deployment gaining `service_account_name`. Confirm the plan output before typing `yes` at the apply prompt.
+Do not run it. **Predict (add to Google Doc):** OpenTofu has never applied `flask.tf`, so its state is empty. If you ran `tofu plan` right now, against a cluster that already has a `flask` Deployment from Week 3, what would it show, and what would `tofu apply` do? How is that different from what it will show on the empty VM during the rebuild?
 
 **Discussion (add to Google Doc):** RBAC separates authentication (who are you?) from authorization (what can you do?). Your Flask pod now has a custom ServiceAccount. Does having a custom ServiceAccount mean the pod can do more or less in the cluster than before? What specifically changed? You created a ServiceAccount with no Kubernetes API permissions and disabled automatic token mounting - what attack surface does this reduce compared to the default ServiceAccount behavior?
 
@@ -251,21 +262,46 @@ spec:
           port: 80
 ```
 
+Create `manifests/allow-prometheus-to-flask.yaml`. In Week 5, Prometheus started scraping Flask's `/metrics` endpoint from the `monitoring` namespace. `default-deny-ingress` blocks that too, which would silently break your Week 5 metrics and Week 9's CPU throttling diagnosis:
+
+```yaml
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-prometheus-to-flask
+  namespace: default
+spec:
+  podSelector:
+    matchLabels:
+      app: flask
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+      ports:
+        - protocol: TCP
+          port: 5000
+```
+
 **Step 10.** Apply the allow policies.
 
 ```bash
 kubectl apply -f manifests/allow-nginx-to-flask.yaml
 kubectl apply -f manifests/allow-flask-to-postgres.yaml
 kubectl apply -f manifests/allow-ingress-to-nginx.yaml
+kubectl apply -f manifests/allow-prometheus-to-flask.yaml
 ```
 
 **Step 11.** Verify the application still works end to end.
 
 ```bash
-curl http://localhost:<your application port>/incidents
+curl http://localhost:<your Kubernetes port>/incidents
 ```
 
-Expected: valid JSON response.
+Expected: valid JSON response. Replace `<your Kubernetes port>` with the number itself, without the `< >`.
 
 **Take a screenshot of the application responding successfully after the allow policies applied. Add it to your team's Google Doc.**
 
@@ -298,7 +334,30 @@ Expected: valid JSON response.
         }
 ```
 
-**Step 13.** Apply the updated deployment through OpenTofu.
+**Step 13.** Apply the same SecurityContext to your live Deployment with `kubectl`. Create `manifests/flask-securitycontext-patch.yaml`. This is a patch: it lists only the settings to add, and `kubectl patch` merges them into the existing Deployment:
+
+```yaml
+spec:
+  template:
+    spec:
+      containers:
+        - name: flask
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 1000
+            capabilities:
+              drop: ["ALL"]
+```
+
+Apply it:
+
+```bash
+kubectl patch deployment flask --patch-file manifests/flask-securitycontext-patch.yaml
+```
+
+**[PREDICT ONLY]** During the live rebuild, your team will apply the `flask.tf` change with:
 
 ```bash
 cd infrastructure
@@ -307,7 +366,7 @@ tofu apply
 cd ..
 ```
 
-`tofu plan` should show the Flask Deployment's container gaining a `security_context` block. Confirm the plan before applying.
+Do not run it. **Predict (add to Google Doc):** On the empty VM, will `tofu plan` show the `security_context` as a change to an existing Deployment, or as part of creating a new one? Why?
 
 **Step 14.** Verify the pods restart and come back healthy.
 
@@ -395,12 +454,12 @@ Expected output: `flask-app`
 kubectl get networkpolicy
 ```
 
-Expected: rows for `default-deny-ingress`, `allow-nginx-to-flask`, `allow-flask-to-postgres`, and `allow-ingress-to-nginx`.
+Expected: rows for `default-deny-ingress`, `allow-nginx-to-flask`, `allow-flask-to-postgres`, `allow-ingress-to-nginx`, and `allow-prometheus-to-flask`.
 
 #### Validation Check: Application Works After NetworkPolicy
 
 ```bash
-curl -s http://localhost:8081/incidents
+curl -s http://localhost:<your Kubernetes port>/incidents
 ```
 
 Expected: valid JSON.
@@ -413,15 +472,13 @@ kubectl get deployment flask -o jsonpath='{.spec.template.spec.containers[0].sec
 
 Expected output: `false`
 
-#### Validation Check: OpenTofu State Matches the Cluster (No Drift)
+#### Validation Check: OpenTofu Configuration Updated
 
 ```bash
-cd infrastructure
-tofu plan
-cd ..
+grep -E "service_account_name|allow_privilege_escalation" infrastructure/flask.tf
 ```
 
-Expected output: `No changes. Your infrastructure matches the configuration.` If `tofu plan` shows a pending change to the Flask Deployment, `infrastructure/flask.tf` and the live cluster have drifted apart -- usually because a change was applied with `kubectl apply` instead of `tofu apply`. Fix `infrastructure/flask.tf` and re-run `tofu apply` before continuing.
+Expected: one line with `service_account_name = "flask-app"` and one with `allow_privilege_escalation = false`. Do not run `tofu plan` -- your team runs it during the live rebuild.
 
 #### Validation Check: Check Script Passes
 
@@ -437,10 +494,11 @@ chmod +x ./scripts/check-week7.sh
 ### Deliverables
 
 - `manifests/flask-serviceaccount.yaml`, `flask-role.yaml`, `flask-rolebinding.yaml` committed
-- `manifests/default-deny.yaml`, `allow-nginx-to-flask.yaml`, `allow-flask-to-postgres.yaml`, and `allow-ingress-to-nginx.yaml` committed
+- `manifests/default-deny.yaml`, `allow-nginx-to-flask.yaml`, `allow-flask-to-postgres.yaml`, `allow-ingress-to-nginx.yaml`, and `allow-prometheus-to-flask.yaml` committed
+- `manifests/flask-securitycontext-patch.yaml` committed
 - `infrastructure/flask.tf` updated with `service_account_name` and `security_context` on the `kubernetes_deployment.flask` resource
 - `.github/workflows/ci.yml` updated with Trivy scan job
-- `tofu plan` shows no drift (`No changes`)
+- Predictions for the two **[PREDICT ONLY]** steps (Steps 5 and 13) in Google Doc
 - `./scripts/check-week7.sh` runs clean
 
 ---
@@ -457,4 +515,3 @@ Before leaving, the Scrum Master ensures the following tickets are open:
 - Update Google Doc with Week 8 reflections and storage check
 
 ---
-
