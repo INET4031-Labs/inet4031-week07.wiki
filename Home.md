@@ -424,15 +424,25 @@ A common failure: the Flask app writes to a path that is now read-only. If this 
 
 **Discussion (add to Google Doc):** The Trivy scan runs after the image is built and pushed. In a stricter security model, where else in the pipeline might you add scanning? What is the tradeoff of scanning earlier versus later?
 
-**Step 16.** Commit all changes.
+**Step 16.** Commit all changes on a branch and merge them through a pull request. The branch protection you set up in Week 6 blocks pushing directly to `main`.
 
 ```bash
+git switch -c week-7
 git add .github/workflows/ci.yml manifests/ infrastructure/flask.tf
 git commit -m "feat: add RBAC, NetworkPolicy, SecurityContext, and Trivy scan to CI"
-git push origin main
+git push -u origin week-7
 ```
 
-Navigate to the Actions tab and wait for the workflow to run against your push. **Take a screenshot of the Trivy scan result in GitHub Actions. It is expected to fail. Read over its logs to ensure that a result is printed out. Do not worry if you have a red "X" in your Actions workflow. Add the Trivy log to your team's Google Doc.**
+Open a pull request from `week-7` into `main` on GitHub. Wait for the `build-and-push` check to pass, then merge it. Then update your local `main`:
+
+```bash
+git switch main
+git pull
+```
+
+> **If `git push` says `protected branch hook declined`:** you pushed to `main` instead of a branch. Your commits are still safe locally. Run `git switch -c week-7` and `git push -u origin week-7`, then continue from the pull request.
+
+After the merge, navigate to the Actions tab and wait for the workflow to run against `main`. The Trivy scan only runs on pushes to `main`, not on pull requests. **Take a screenshot of the Trivy scan result in GitHub Actions. It is expected to fail. Read over its logs to ensure that a result is printed out. Do not worry if you have a red "X" in your Actions workflow. Add the Trivy log to your team's Google Doc.**
 
 ---
 
