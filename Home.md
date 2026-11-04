@@ -130,8 +130,6 @@ roleRef:
       }
 ```
 
-Do **not** recreate `manifests/flask-deployment.yaml` -- you removed it in Week 4, and `infrastructure/flask.tf` is now the file that defines this Deployment.
-
 **Step 5.** Apply the new RBAC manifests, then apply the ServiceAccount change to your live Deployment with `kubectl`.
 
 ```bash
